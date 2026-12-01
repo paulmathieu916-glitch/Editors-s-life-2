@@ -1,28 +1,66 @@
+
 name: Build Editor's Life 3D APK
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Find and extract project ZIP
+      - name: Extract project ZIP
         run: |
           ZIP_FILE=$(find . -maxdepth 1 -name 'Editors-Life-3D-Android-Source*.zip' | head -n 1)
+
           if [ -z "$ZIP_FILE" ]; then
             echo "Project ZIP not found"
             exit 1
           fi
+
           unzip -o "$ZIP_FILE" -d .
 
-      - name: Set up Java
+          if [ ! -f app/build.gradle.kts ]; then
+            echo "Android project not found"
+            exit 1
+          fi
+
+      - name: Fix Compose compiler plugin
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("app/build.gradle.kts")
+          content = path.read_text()
+
+          plugin = 'id("org.jetbrains.kotlin.plugin.compose")'
+
+          if plugin not in content:
+              lines = content.splitlines()
+              for i, line in enumerate(lines):
+                  if "org.jetbrains.kotlin.android" in line:
+                      indent = line[:len(line) - len(line.lstrip())]
+                      lines.insert(i + 1, indent + plugin)
+                      break
+              else:
+                  raise SystemExit("Kotlin Android plugin declaration not found")
+
+              path.write_text("\n".join(lines) + "\n")
+
+          print("Compose plugin configured")
+
+          PY
+
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -33,7 +71,7 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build APK
+      - name: Build Android APK
         run: gradle --no-daemon :app:assembleDebug
 
       - name: Upload APK
@@ -41,3 +79,4 @@ jobs:
         with:
           name: Editors-Life-3D-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
